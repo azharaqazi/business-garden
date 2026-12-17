@@ -60,6 +60,30 @@ body.theme-dark .readerbar button:hover{background:#3c5a49}
  @media(max-width:700px){main{padding:7px 10px}.topbar{padding:10px}.topnote{display:none}.readerbar button{min-width:42px}.book-stage .page:first-child:after{display:block}.hint{font-size:8px}}
 }
 @media print{.book-stage{display:block!important;overflow:visible!important}.book-stage>.book{position:static!important;transform:none!important;width:auto!important;height:auto!important}}
+
+/* A two-sided leaf crosses the spine; the resting page stays still. */
+.spread,.spread.turn-forward,.spread.turn-back{animation:none}
+.book{perspective:2400px;perspective-origin:50% 45%}
+.page-turn{position:absolute;inset:0;z-index:4;pointer-events:none;transform-style:preserve-3d}
+.turn-resting,.turn-leaf{position:absolute;top:0;bottom:0;width:50%}
+.forward .turn-resting{left:0}.backward .turn-resting{right:0}
+.turn-resting{overflow:hidden;background:var(--paper)}
+.turn-leaf{transform-style:preserve-3d;will-change:transform;animation-duration:900ms;animation-timing-function:cubic-bezier(.22,.62,.22,1);animation-fill-mode:both}
+.forward .turn-leaf{right:0;transform-origin:left center;animation-name:garden-turn-forward}
+.backward .turn-leaf{left:0;transform-origin:right center;animation-name:garden-turn-back}
+.turn-face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden;background:var(--paper)}
+.turn-backside{transform:rotateY(180deg)}
+.page-turn .page{height:100%;min-height:100%;width:100%;margin:0}
+.page-turn .save-page{visibility:hidden}
+.forward .turn-front .page,.backward .turn-backside .page{border-radius:0 12px 12px 0!important}
+.backward .turn-front .page,.forward .turn-backside .page{border-radius:5px 0 0 5px!important}
+.turn-face:after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,#1b302529,transparent 35%,#1b302510);opacity:0;animation:garden-paper-shade 900ms ease-in-out both}
+.turn-backside:after{background:linear-gradient(270deg,#1b302535,transparent 45%)}
+.turn-leaf{filter:drop-shadow(0 5px 10px #172e2520)}
+@keyframes garden-turn-forward{0%{transform:rotateY(0)}100%{transform:rotateY(-180deg)}}
+@keyframes garden-turn-back{0%{transform:rotateY(0)}100%{transform:rotateY(180deg)}}
+@keyframes garden-paper-shade{0%,100%{opacity:0}45%,60%{opacity:1}}
+@media(prefers-reduced-motion:reduce){.page-turn{display:none}}
 </style></head>
 <body>
 <header class="topbar"><a href="#cover" id="home" class="brand"><span class="brandmark">✳</span><span>THE BUSINESS<br><b>GARDEN</b></span></a><span class="topnote">THE COMPLETE ILLUSTRATED EDITION</span><div class="tools"><button id="contentsBtn" aria-label="Open chapter library">☷ <span>Chapters</span></button><button id="searchBtn" aria-label="Search all lessons">⌕ <span>Search</span></button><button id="marksBtn" aria-label="Show bookmarked pages">♧ <span>Saved</span></button><button id="deeperBtn" aria-label="Open complete lesson notes">▤ <span>Notes</span></button><button id="settingsBtn" aria-label="Reading settings">Aa</button></div></header>
@@ -246,7 +270,43 @@ let hit=location.hash.match(/^#spread-(\d+)$/);if(hit)current=Math.min(Number(hi
 function pageHTML(p){let c=BOOK.find(c=>c.id===p.chapter);let content=p.html||`<div class="eyebrow">${esc(p.tag)} · ${String(p.part).padStart(2,'0')}</div><div class="readbody">${p.blocks.map(blockHTML).join('')}</div>`;const classes=p.visualClass!==undefined?'visual-page '+p.visualClass:(['revision','recall'].includes(p.kind)?'revision-page':'');return `<article class="page ${classes}"><button class="save-page ${marks.includes(p.id)?'saved':''}" data-save="${p.id}" aria-label="${marks.includes(p.id)?'Remove bookmark':'Bookmark page'}" aria-pressed="${marks.includes(p.id)}">♧</button>${content}${p.visualClass==='art-page'?'':`<div class="page-foot"><span>${esc(c?.tag||'THE BUSINESS GARDEN')}</span><span>${String(p.index+1).padStart(3,'0')}</span></div>`}</article>`;}
 function applySettings(){document.documentElement.style.setProperty('--font',settings.size+'px');document.documentElement.style.setProperty('--body-size',settings.size+'px');document.body.classList.toggle('theme-dark',settings.dark)}
 function render(dir){$('#spread').className='spread '+(dir>0?'turn-forward':dir<0?'turn-back':'');$('#spread').innerHTML=pages.slice(current*2,current*2+2).map(pageHTML).join('');$('#position').textContent=`SPREAD ${current+1} OF ${maxSpread+1} · ${Math.round(current/maxSpread*100)}%`;$('#progress').max=maxSpread;$('#progress').value=current;$('#prev').disabled=current===0;$('#next').disabled=current===maxSpread;let p=pages[current*2],c=BOOK.find(c=>c.id===p.chapter);$('#crumb').textContent=c?`${c.kind==='technical'?c.tag:'WEEK '+String(c.week).padStart(2,'0')} / ${c.title}`:'THE STUDY COLLECTION · JULY—DECEMBER 2026';$('#chapterProgress').textContent=c?.hook||'OPEN A NEW CHAPTER';for(const el of document.querySelectorAll('[data-check]'))el.checked=!!checks[el.dataset.check];for(const el of document.querySelectorAll('[data-note]'))el.value=notes[el.dataset.note]||'';updateGardenTools();write('place',current);write('placeId',pages[current*2].id);history.replaceState(null,'','#spread-'+current);document.title=pages[current*2].title+' · The Business Garden';scheduleBookFit();}
-function go(s){const next=Math.max(0,Math.min(maxSpread,s));let dir=next-current;let leaf=dir?$('#spread').children[dir>0?1:0]?.cloneNode(true):null;current=next;render(dir);if(leaf){let flip=document.createElement('div');flip.setAttribute('aria-hidden','true');flip.inert=true;flip.className='turning-leaf '+(dir<0?'reverse':'');flip.appendChild(leaf);$('#book').appendChild(flip);setTimeout(()=>flip.remove(),600)}scheduleBookFit();}
+let activeTurn=null,queuedSpread=null;
+function turnCopy(page){
+ const copy=page.cloneNode(true);
+ for(const el of [copy,...copy.querySelectorAll('[id]')])el.removeAttribute('id');
+ return copy;
+}
+function go(s){
+ const next=Math.max(0,Math.min(maxSpread,s));
+ if(activeTurn){queuedSpread=next;return;}
+ if(next===current)return;
+ const direction=next>current?1:-1,book=$('#book'),spread=$('#spread');
+ const oldPages=Array.from(spread.children,turnCopy);
+ const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+ current=next;render(0);
+ if(reduced||oldPages.length!==2){scheduleBookFit();return;}
+ const forward=direction>0,turn=document.createElement('div');
+ turn.className='page-turn '+(forward?'forward':'backward');
+ turn.setAttribute('aria-hidden','true');turn.inert=true;
+ const resting=document.createElement('div');resting.className='turn-resting';
+ resting.appendChild(oldPages[forward?0:1]);
+ const leaf=document.createElement('div');leaf.className='turn-leaf';
+ const front=document.createElement('div');front.className='turn-face turn-front';
+ front.appendChild(oldPages[forward?1:0]);
+ const back=document.createElement('div');back.className='turn-face turn-backside';
+ back.appendChild(turnCopy(spread.children[forward?0:1]));
+ leaf.append(front,back);turn.append(resting,leaf);book.appendChild(turn);
+ book.classList.add('is-turning');activeTurn=turn;
+ let done=false;
+ const finish=()=>{
+  if(done)return;done=true;clearTimeout(fallback);turn.remove();
+  book.classList.remove('is-turning');activeTurn=null;scheduleBookFit();
+  const pending=queuedSpread;queuedSpread=null;
+  if(pending!==null&&pending!==current)requestAnimationFrame(()=>go(pending));
+ };
+ leaf.addEventListener('animationend',finish,{once:true});
+ const fallback=setTimeout(finish,1100);
+}
 function gotoPage(n){close();go(Math.floor(n/2));}
 function notify(t){$('#toast').textContent=t;$('#toast').classList.add('show');setTimeout(()=>$('#toast').classList.remove('show'),1800)}
 function open(title,body){$('#drawerTitle').textContent=title;$('#drawerBody').innerHTML=body;$('#drawer').hidden=false;$('#shade').hidden=false;$('#closeDrawer').focus()}
@@ -277,7 +337,7 @@ function scheduleBookFit(){
  bookFitFrame=requestAnimationFrame(fitBookToScreen);
 }
 function fitBookToScreen(){
- if(window.matchMedia('print').matches)return;
+ if(window.matchMedia('print').matches||activeTurn)return;
  const book=$('#book');if(!book)return;
  let stage=$('#bookStage');
  if(!stage){stage=document.createElement('div');stage.id='bookStage';stage.className='book-stage';book.before(stage);stage.appendChild(book);}
